@@ -1,0 +1,25 @@
+{
+  "name": "invoice-registry",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/all.test.mjs",
+    "demo": "node src/demo.mjs",
+    "demo:nopay": "node src/demo.mjs --no-pay",
+    "demo:onchain": "node src/demo.mjs --onchain --no-pay",
+    "server": "node src/server.mjs",
+    "server:nopay": "node src/server.mjs --no-pay",
+    "client": "node src/client.mjs",
+    "demo:full": "node src/demo.mjs --onchain"
+  },
+  "dependencies": {
+    "express": "^5.0.0",
+    "dotenv": "^16.4.0",
+    "@stellar/stellar-sdk": "^14.0.0",
+    "@x402/core": "latest",
+    "@x402/express": "latest",
+    "@x402/fetch": "latest",
+    "@x402/stellar": "latest"
+  }
+}
