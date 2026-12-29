@@ -3,6 +3,8 @@
 **An open duplicate-financing check for invoices on Stellar, with pluggable payment-term rules.**
 Built for Stellar Hacks: Full Orbit.
 
+**Live demo (no install):** https://naoya-kohara.github.io/invoice-registry/
+
 Before a lender funds an invoice, it can ask a shared, permissionless registry:
 *"Has this invoice already been financed?"* and *"Does its payment term comply with the local rule?"*
 Lookups are paid per query with **x402 (USDC on Stellar)**, so DeFi protocols and AI agents can call it without accounts or API keys.
