@@ -19,7 +19,7 @@ No yield, no custody, no token. One small, verifiable primitive.
 git clone https://github.com/naoya-kohara/invoice-registry.git
 cd invoice-registry
 npm install
-npm test               # 5 unit tests
+npm test               # 6 unit tests
 npm run demo:nopay     # the demo: register, lookup, duplicate blocked, 60-day violation blocked
 ```
 
@@ -85,7 +85,7 @@ Requirements: Node 20+, Stellar CLI, Rust with `wasm32v1-none` (only for the con
 
 ```bash
 npm install
-npm test                 # 5 unit tests (parser, fingerprint, rules, registry)
+npm test                 # 6 unit tests (parser, fingerprint, rules, registry)
 npm run demo:nopay       # local, no network
 ```
 
