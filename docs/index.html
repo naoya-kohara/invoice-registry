@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>invoice-registry: check an invoice before you fund it</title>
+<meta name="description" content="Open duplicate-financing check for invoices on Stellar, with pluggable payment-term rules and per-query x402 payments.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/schibsted-grotesk@5.2.8/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5/400.css">
+<style>
+  :root {
+    --desk:#E6E9EF; --panel:#F3F5F9; --paper:#FCFCFA; --ink:#12182B; --ink2:#4A5368; --rule:#CBD2DE;
+    --blue:#1F3C94; --red:#C0281A; --grey:#5A6275;
+    --sans:"Schibsted Grotesk Variable","Schibsted Grotesk","Hiragino Sans","Yu Gothic UI",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; background:var(--desk); color:var(--ink); font:16px/1.6 var(--sans); -webkit-font-smoothing:antialiased; }
+  a { color:var(--blue); text-underline-offset:3px; }
+  :focus-visible { outline:3px solid var(--blue); outline-offset:2px; border-radius:4px; }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
+  code { font-family:var(--mono); font-size:.86em; }
+
+  header.top { padding:20px 0 0; }
+  header.top .wrap { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  .brand { font-weight:700; font-size:19px; letter-spacing:-.01em; }
+  .links { display:flex; gap:20px; font-size:14px; }
+  .links a { color:var(--ink2); }
+  h1 { font-size:clamp(30px,4.4vw,46px); line-height:1.08; letter-spacing:-.025em; margin:26px 0 8px; }
+  .lede { max-width:60ch; color:var(--ink2); font-size:18px; margin:0 0 24px; }
+
+  .pick { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 20px; }
+  .chip { text-align:left; font:inherit; background:var(--panel); border:1.5px solid var(--rule); border-radius:10px; padding:9px 14px; cursor:pointer; color:var(--ink); flex:1 1 190px; max-width:260px; }
+  .chip b { display:block; font-size:15px; } .chip span { font-size:13px; color:var(--ink2); }
+  .chip[aria-pressed="true"] { border-color:var(--ink); background:#fff; box-shadow:0 0 0 1px var(--ink) inset; }
+
+  .stage { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:start; }
+  @media (max-width:860px) { .stage { grid-template-columns:1fr; } }
+
+  /* paper invoice */
+  .paper { position:relative; background:var(--paper); border-radius:6px; padding:30px 28px 34px; min-height:420px; box-shadow:0 1px 0 var(--rule), 0 14px 30px -16px rgba(18,24,43,.4);
+    background-image:repeating-linear-gradient(transparent 0 31px, #E6E9EF 31px 32px); background-position:0 170px; }
+  .paper::before { content:""; position:absolute; left:0; right:0; top:-6px; height:12px; background:radial-gradient(circle at 8px 6px, var(--desk) 4px, transparent 4.5px) 0 0/16px 12px repeat-x; }
+  .paper h2 { font-size:13px; font-weight:600; color:var(--ink2); margin:0 0 2px; }
+  .paper .no { font-size:28px; font-weight:700; letter-spacing:-.01em; margin:0 0 16px; word-break:break-all; }
+  .paper dl { display:grid; grid-template-columns:120px 1fr; margin:0; }
+  .paper dt, .paper dd { padding:7px 0; margin:0; border-bottom:1px solid #E6E9EF; font-size:15px; }
+  .paper dt { color:var(--ink2); } .paper dd { font-weight:560; word-break:break-all; }
+  .paper .amount { font-size:22px; font-weight:700; }
+  .paper .empty { color:var(--ink2); }
+
+  .stamp { position:absolute; display:none; padding:6px 14px; border:3px solid currentColor; border-radius:8px; font-weight:800; font-size:20px; letter-spacing:.06em; text-transform:uppercase; line-height:1.15; text-align:center; mix-blend-mode:multiply; pointer-events:none; }
+  .stamp small { display:block; font-size:11px; letter-spacing:.1em; font-weight:700; margin-top:2px; }
+  .stamp.on { display:block; animation:press .32s cubic-bezier(.2,.9,.3,1.2) both; }
+  .stamp.blue { color:var(--blue); } .stamp.red { color:var(--red); } .stamp.grey { color:var(--grey); }
+  #stampRule { top:24px; right:24px; --rot:-6deg; transform:rotate(var(--rot)); }
+  #stampReg { bottom:30px; right:28px; --rot:5deg; transform:rotate(var(--rot)); }
+  @keyframes press { 0% { opacity:0; transform:rotate(var(--rot)) scale(1.6); } 60% { opacity:1; transform:rotate(var(--rot)) scale(.96); } 100% { opacity:.92; transform:rotate(var(--rot)) scale(1); } }
+  @media (prefers-reduced-motion:reduce) { .stamp.on { animation:none; opacity:.92; } html { scroll-behavior:auto; } }
+
+  /* stepper */
+  .steps { list-style:none; margin:0; padding:0; counter-reset:s; }
+  .st { position:relative; display:grid; grid-template-columns:34px 1fr; gap:0 12px; padding:0 0 22px; }
+  .st:not(:last-child)::before { content:""; position:absolute; left:16px; top:34px; bottom:2px; width:2px; background:var(--rule); }
+  .st .dot { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font:700 14px var(--sans); background:var(--desk); color:var(--ink2); border:2px solid var(--rule); }
+  .st[data-s="current"] .dot { background:var(--ink); border-color:var(--ink); color:#fff; }
+  .st[data-s="done"] .dot { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .st[data-s="bad"] .dot { background:var(--red); border-color:var(--red); color:#fff; }
+  .st[data-s="skip"] .dot { opacity:.5; }
+  .st h3 { margin:3px 0 2px; font-size:17px; }
+  .st[data-s="todo"] h3, .st[data-s="skip"] h3 { color:var(--ink2); font-weight:560; }
+  .st .res { margin:0; font-size:15px; color:var(--ink2); }
+  .st[data-s="bad"] .res { color:var(--red); } .st[data-s="done"] .res { color:var(--ink); }
+  .st .act { margin-top:10px; display:flex; flex-wrap:wrap; gap:8px; }
+  button.btn { font:inherit; font-size:15px; font-weight:650; padding:10px 18px; border-radius:9px; border:1.5px solid var(--ink); background:var(--ink); color:#fff; cursor:pointer; }
+  button.btn.ghost { background:transparent; color:var(--ink); }
+  .done-box { margin-top:4px; padding:14px 16px; background:var(--panel); border:1px solid var(--rule); border-radius:10px; font-size:15px; }
+  .done-box p { margin:0 0 10px; } .done-box .act { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+
+  /* under the hood */
+  details.hood { margin-top:30px; background:var(--panel); border:1px solid var(--rule); border-radius:12px; padding:0 18px; }
+  details.hood summary { cursor:pointer; padding:14px 0; font-weight:650; list-style-position:inside; }
+  details.hood[open] summary { border-bottom:1px solid var(--rule); margin-bottom:16px; }
+  .hoodgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:22px; padding-bottom:18px; }
+  @media (max-width:860px) { .hoodgrid { grid-template-columns:1fr; } }
+  .hoodgrid h4 { margin:0 0 6px; font-size:15px; }
+  .hoodgrid p { margin:0 0 10px; font-size:14px; color:var(--ink2); }
+  .editor { position:relative; height:300px; border:1px solid var(--rule); border-radius:8px; background:#fff; overflow:hidden; }
+  .editor pre, .editor textarea { position:absolute; inset:0; margin:0; padding:12px 14px; font:12.5px/1.6 var(--mono); tab-size:2; white-space:pre; border:0; }
+  .editor pre { pointer-events:none; overflow:hidden; } .editor pre .in { display:block; will-change:transform; }
+  .editor textarea { width:100%; height:100%; resize:none; background:transparent; color:transparent; caret-color:var(--ink); overflow:auto; outline:none; }
+  .editor:focus-within { border-color:var(--ink); box-shadow:0 0 0 2px #fff, 0 0 0 4px var(--blue); }
+  .tk-tag { color:#1F3C94; } .tk-attr { color:#7A3E9D; } .tk-str { color:#1F7A4D; } .tk-decl { color:var(--ink2); }
+  .status { min-height:22px; margin:6px 2px 0; font-size:14px; } .status.err { color:var(--red); }
+  table.norm { width:100%; border-collapse:collapse; font-size:13px; margin:0 0 12px; }
+  table.norm th, table.norm td { text-align:left; padding:5px 6px 5px 0; border-bottom:1px solid var(--rule); vertical-align:top; }
+  table.norm th { font-weight:600; color:var(--ink2); } table.norm td.raw { color:var(--ink2); word-break:break-all; }
+  table.norm td.cl { font-family:var(--mono); font-size:12px; word-break:break-all; } table.norm tr.changed td.cl { color:var(--blue); font-weight:600; }
+  .hash { font:13px/1.55 var(--mono); background:#fff; border:1px solid var(--rule); border-radius:8px; padding:10px 12px; white-space:pre; overflow:auto; }
+  .cli { margin-top:10px; font:12px/1.5 var(--mono); background:#12182B; color:#E8ECF5; border-radius:8px; padding:10px 12px; overflow:auto; white-space:pre; }
+  .bar { position:relative; height:12px; background:#fff; border:1px solid var(--rule); border-radius:999px; margin:12px 0 4px; }
+  .bar .fill { position:absolute; left:0; top:0; bottom:0; border-radius:999px; background:var(--blue); } .bar .fill.over { background:var(--red); }
+  .bar .mark { position:absolute; top:-5px; bottom:-5px; width:2px; background:var(--ink); }
+  .barlabels { position:relative; height:18px; font-size:12px; color:var(--ink2); } .barlabels span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
+  .small { font-size:13px; color:var(--ink2); }
+
+  section.blk { padding:52px 0 4px; }
+  section.blk h2 { font-size:24px; letter-spacing:-.015em; margin:0 0 8px; }
+  section.blk .wrap > p { max-width:66ch; color:var(--ink2); margin:0 0 12px; }
+  .proof { background:var(--panel); border:1px solid var(--rule); border-radius:12px; overflow:hidden; }
+  .proof .r { display:grid; grid-template-columns:minmax(0,250px) 1fr; gap:6px 18px; padding:12px 16px; border-top:1px solid var(--rule); font-size:15px; }
+  .proof .r:first-child { border-top:0; } @media (max-width:700px) { .proof .r { grid-template-columns:1fr; } }
+  .proof .r div:first-child { font-weight:600; } .proof .r a, .proof .r code { word-break:break-all; }
+  ul.limits { max-width:70ch; padding-left:20px; color:var(--ink2); margin:0; } ul.limits li { margin:8px 0; }
+  footer { padding:40px 0 56px; color:var(--ink2); font-size:14px; }
+  @media (max-width:600px) {
+    .paper { padding:24px 18px 28px; min-height:360px; } .paper .no { margin-top:58px; font-size:22px; } .paper dl { grid-template-columns:92px 1fr; }
+    .stamp { font-size:16px; padding:4px 10px; } #stampRule { top:34px; right:14px; } #stampReg { bottom:16px; right:14px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">invoice-registry</div>
+    <nav class="links" aria-label="Links">
+      <a href="#proof">Proof</a>
+      <a href="#limits">Limits</a>
+      <a href="https://github.com/naoya-kohara/invoice-registry">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <h1>Check an invoice before you fund it</h1>
+    <p class="lede">Pick an invoice and follow the four steps. It checks the payment term, asks a real contract on Stellar testnet whether the invoice is already financed, and refuses a second lender.</p>
+
+    <div class="pick" role="group" aria-label="Choose an invoice">
+      <button class="chip" data-sample="normal" aria-pressed="true"><b>Already financed</b><span>Registered on testnet</span></button>
+      <button class="chip" data-sample="duplicate" aria-pressed="false"><b>Same one, spelled differently</b><span>Full-width characters, commas</span></button>
+      <button class="chip" data-sample="over60" aria-pressed="false"><b>Too slow to pay</b><span>Due 90 days after delivery</span></button>
+      <button class="chip" data-sample="fresh" aria-pressed="false"><b>Brand new</b><span>Nobody has registered it</span></button>
+    </div>
+
+    <div class="stage">
+      <div class="paper" id="paper">
+        <h2>Invoice</h2>
+        <p class="no" id="pNo">No invoice</p>
+        <div id="pBody"><p class="empty">Pick an invoice above.</p></div>
+        <div class="stamp" id="stampRule" aria-hidden="true"></div>
+        <div class="stamp" id="stampReg" aria-hidden="true"></div>
+      </div>
+
+      <div>
+        <ol class="steps" aria-live="polite">
+          <li class="st" id="st1" data-s="todo"><span class="dot">1</span><div><h3>Check the payment term</h3><p class="res"></p></div></li>
+          <li class="st" id="st2" data-s="todo"><span class="dot">2</span><div><h3>Ask the contract on testnet</h3><p class="res"></p><div class="act"></div></div></li>
+          <li class="st" id="st3" data-s="todo"><span class="dot">3</span><div><h3>Fund it as Lender A</h3><p class="res"></p><div class="act"></div></div></li>
+          <li class="st" id="st4" data-s="todo"><span class="dot">4</span><div><h3>A second lender tries</h3><p class="res"></p><div class="act"></div></div></li>
+        </ol>
+        <div class="done-box" id="doneBox" hidden>
+          <p id="doneText"></p>
+          <div class="act"><button class="btn" id="again">Start over</button><a href="#proof">See the proof on testnet</a></div>
+        </div>
+      </div>
+    </div>
+
+    <details class="hood" id="hood">
+      <summary>Under the hood: the XML, the fingerprint and the term rule</summary>
+      <div class="hoodgrid">
+        <div>
+          <h4 id="edTitle">Invoice XML (JP PINT, UBL)</h4>
+          <p>Edit it, and everything above updates. Change the invoice number to make a new invoice.</p>
+          <div class="editor"><pre aria-hidden="true"><code class="in" id="hl"></code></pre><textarea id="xml" spellcheck="false" aria-labelledby="edTitle"></textarea></div>
+          <div class="status" id="status" role="status" aria-live="polite"></div>
+        </div>
+        <div>
+          <h4>Fingerprint</h4>
+          <p>Spelling differences are removed first, so the same invoice always gives the same value.</p>
+          <table class="norm" id="norm"><thead><tr><th>Field</th><th>In the XML</th><th>Used</th></tr></thead><tbody></tbody></table>
+          <div class="hash" id="hash" aria-label="Fingerprint">-</div>
+          <h4 style="margin-top:16px">Payment term</h4>
+          <p id="ruleText">Rule <code>JP_TORITEKI_2026</code>: the due date must fall within 60 days of delivery.</p>
+          <div id="barWrap"></div>
+          <h4 style="margin-top:16px">The same question from the command line</h4>
+          <div class="cli" id="cli"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <section class="blk" id="proof">
+    <div class="wrap">
+      <h2>Proof on testnet</h2>
+      <p>Every row is a real contract or transaction you can open. Code and AI agents ask the same question over HTTP and pay 0.001 USDC per lookup with x402. Testnet is reset from time to time, so older links may stop working.</p>
+      <div class="proof">
+        <div class="r"><div>Contract</div><div><a href="https://lab.stellar.org/r/testnet/contract/CCAPB5BLV4ZX4VFFFXGFDDAM2Y35TCCRGQGTJTMYYEPPIGQPWOFBVRL7"><code>CCAPB5BLV4ZX4VFFFXGFDDAM2Y35TCCRGQGTJTMYYEPPIGQPWOFBVRL7</code></a></div></div>
+        <div class="r"><div>Deploy</div><div><a href="https://stellar.expert/explorer/testnet/tx/2c56f9edadff554d621b98f7d80649cba436f588f1512e48dcea7718486de11b"><code>2c56f9ed…de11b</code></a></div></div>
+        <div class="r"><div>Register an invoice as financed</div><div><a href="https://stellar.expert/explorer/testnet/tx/9a74e57f77e1fc1943347da039912abe8dde6b944f06463fdf919bf72da728cb"><code>9a74e57f…728cb</code></a></div></div>
+        <div class="r"><div>Paid lookup with x402</div><div><a href="https://stellar.expert/explorer/testnet/tx/06c438e5cc97a172fc4a9fb56d9053acfe2e330d3f791a17dc494db902519276"><code>06c438e5…19276</code></a> · 0.001 USDC, HTTP 200, status 2</div></div>
+        <div class="r"><div>Second lender refused</div><div>The contract rejects it before any transaction is sent: <code>Error(Contract, #1)</code></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="blk" id="limits">
+    <div class="wrap">
+      <h2>What it does not do</h2>
+      <ul class="limits">
+        <li>Public fingerprints can be guessed offline when invoice numbers and amounts are easy to predict.</li>
+        <li>It does not check that an invoice is genuine. That relies on Peppol-level signatures and the lender's own checks.</li>
+        <li>It only helps once lenders register their invoices through it.</li>
+        <li>The Japan rule is a date check on a 60-day guideline, not legal advice.</li>
+        <li>It runs on testnet and has not been audited. Registering here is a local sandbox; registering on-chain needs a signature, so it runs from the command line (see the README).</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap">Built for Stellar Hacks: Full Orbit. MIT license. <a href="https://github.com/naoya-kohara/invoice-registry">Source and README</a></div></footer>
+
+<script src="samples.js"></script>
+<script src="lib.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@14.2.0/dist/stellar-sdk.min.js"></script>
+<script>
+(function () {
+  var L = window.InvoiceLib;
+  var CONTRACT = 'CCAPB5BLV4ZX4VFFFXGFDDAM2Y35TCCRGQGTJTMYYEPPIGQPWOFBVRL7';
+  var SOURCE = 'GBRR7ECYS52E7JPEG2KUH2U75XW6GVKJF2JZ3M4NXOXZNQC2FMDRBOJ6'; // only used to simulate a read-only call; nothing is signed
+  var RPC = 'https://soroban-testnet.stellar.org';
+  var NAMES = ['Not registered', 'Registered', 'Financed', 'Cancelled'];
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { inv: null, fp: null, rule: null, chain: null, sandbox: {}, phase: 'ask', ownerA: false };
+
+  function esc(x) { return String(x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  /* ---- editor ---- */
+  function highlight(src) {
+    var h = esc(src);
+    h = h.replace(/(&lt;\?[\s\S]*?\?&gt;)/g, '<span class="tk-decl">$1</span>');
+    h = h.replace(/(&lt;\/?)([\w:.-]+)/g, '$1<span class="tk-tag">$2</span>');
+    h = h.replace(/([\w:.-]+)=(&quot;[^&]*?&quot;)/g, '<span class="tk-attr">$1</span>=<span class="tk-str">$2</span>');
+    return h + '\n';
+  }
+  function paintEditor() {
+    var ta = $('xml');
+    $('hl').innerHTML = highlight(ta.value);
+    $('hl').style.transform = 'translate(' + (-ta.scrollLeft) + 'px,' + (-ta.scrollTop) + 'px)';
+  }
+
+  /* ---- stamps ---- */
+  function stamp(id, text, kind, sub) {
+    var el = $(id); el.className = 'stamp'; void el.offsetWidth;
+    el.innerHTML = esc(text) + (sub ? '<small>' + esc(sub) + '</small>' : '');
+    el.className = 'stamp on ' + kind;
+  }
+  function unstamp(id) { $(id).className = 'stamp'; }
+
+  /* ---- stepper ---- */
+  function setStep(n, state, res, actions) {
+    var li = $('st' + n); li.dataset.s = state;
+    li.querySelector('.dot').textContent = state === 'done' ? '\u2713' : state === 'bad' ? '\u2715' : String(n);
+    var r = li.querySelector('.res'); if (r) r.textContent = res || '';
+    var a = li.querySelector('.act');
+    if (a) {
+      a.innerHTML = '';
+      (actions || []).forEach(function (x) {
+        var b = document.createElement('button'); b.className = 'btn' + (x.ghost ? ' ghost' : ''); b.textContent = x.label;
+        b.addEventListener('click', x.fn); a.appendChild(b);
+      });
+    }
+  }
+  function resetFlow() {
+    S.chain = null; S.phase = 'ask'; S.ownerA = false;
+    unstamp('stampReg'); $('doneBox').hidden = true;
+    for (var n = 2; n <= 4; n++) setStep(n, 'todo', '', []);
+    askStep();
+  }
+  function askStep() { setStep(2, 'current', 'Is this invoice already financed? The question goes to the deployed contract.', [{ label: 'Ask the contract on testnet', fn: doAsk }]); }
+
+  function finish(text) { $('doneText').textContent = text; $('doneBox').hidden = false; }
+
+  /* ---- step 2: real contract ---- */
+  async function doAsk() {
+    setStep(2, 'current', 'Asking the contract...', []);
+    try {
+      var X = window.StellarSdk;
+      if (!X) throw new Error('the Stellar SDK did not load');
+      var bytes = new Uint8Array(32);
+      for (var i = 0; i < 32; i++) bytes[i] = parseInt(S.fp.substr(i * 2, 2), 16);
+      var server = new X.rpc.Server(RPC);
+      var tx = new X.TransactionBuilder(new X.Account(SOURCE, '0'), { fee: X.BASE_FEE, networkPassphrase: X.Networks.TESTNET })
+        .addOperation(new X.Contract(CONTRACT).call('query', X.nativeToScVal(bytes, { type: 'bytes' }))).setTimeout(30).build();
+      var sim = await server.simulateTransaction(tx);
+      if (X.rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+      var v = Number(X.scValToNative(sim.result.retval));
+      S.chain = v;
+      var msg = v === 2 ? 'Financed. Another lender already registered this invoice on testnet.' :
+                v === 0 ? 'Not registered. Nobody has registered this invoice yet.' : (NAMES[v] || 'Unknown') + '.';
+      setStep(2, 'done', msg, []);
+      stamp('stampReg', NAMES[v] || 'Unknown', v === 2 ? 'blue' : 'grey', 'Stellar testnet');
+    } catch (e) {
+      setStep(2, 'bad', 'Could not reach testnet (' + e.message + '). You can try again or skip this step.',
+        [{ label: 'Try again', fn: doAsk }, { label: 'Skip', ghost: true, fn: function () { S.chain = null; setStep(2, 'skip', 'Skipped.', []); fundStep(); } }]);
+      return;
+    }
+    fundStep();
+  }
+
+  /* ---- step 3: register as lender A (local sandbox) ---- */
+  function fundStep() {
+    S.phase = 'fund';
+    setStep(3, 'current', 'Register the invoice as financed by Lender A. This runs in a local sandbox on this page.', [{ label: 'Register as Lender A', fn: doFund }]);
+  }
+  function doFund() {
+    var why = null;
+    if (S.rule.result === 'VIOLATION') why = 'Refused. The payment term is over 60 days, so this invoice is never registered.';
+    else if (S.chain === 2) why = 'Refused. This invoice is already financed, so a new registration is a duplicate (on-chain: Error(Contract, #1)).';
+    else if (S.sandbox[S.fp]) why = 'Refused. This invoice is already financed in the sandbox.';
+    if (why) {
+      setStep(3, 'bad', why, []);
+      stamp('stampReg', S.rule.result === 'VIOLATION' ? 'Refused' : 'Duplicate', 'red', S.rule.result === 'VIOLATION' ? 'term rule' : 'already financed');
+      setStep(4, 'skip', 'Not needed.', []);
+      finish('That is the check working: this invoice is not funded twice and does not break the term rule. Pick another invoice to see a different result.');
+      return;
+    }
+    S.sandbox[S.fp] = 'Lender A'; S.ownerA = true;
+    setStep(3, 'done', 'Registered as financed by Lender A (sandbox).', []);
+    stamp('stampReg', 'Financed', 'blue', 'Lender A');
+    secondStep();
+  }
+
+  /* ---- step 4: second lender ---- */
+  function secondStep() {
+    S.phase = 'second';
+    setStep(4, 'current', 'Now another lender is shown the same invoice and tries to fund it too.', [{ label: 'Try again as Lender B', fn: doSecond }]);
+  }
+  function doSecond() {
+    setStep(4, 'bad', 'Refused. Lender A already financed this invoice (on-chain: Error(Contract, #1)).', []);
+    stamp('stampReg', 'Duplicate', 'red', 'already financed');
+    finish('That is the duplicate-financing check: the second lender is refused. Pick another invoice to see a different result.');
+  }
+
+  /* ---- analyse the XML ---- */
+  var timer = null;
+  function schedule() { clearTimeout(timer); timer = setTimeout(analyze, 150); }
+  function setStatus(msg, err) { var el = $('status'); el.textContent = msg || ''; el.className = 'status' + (err ? ' err' : ''); }
+
+  async function analyze() {
+    var inv;
+    try { inv = L.parseInvoice($('xml').value); }
+    catch (e) {
+      S.inv = S.fp = null; unstamp('stampRule'); unstamp('stampReg'); $('doneBox').hidden = true;
+      setStatus('Cannot read this invoice: ' + e.message + '. Check the XML or pick a sample.', true);
+      $('pNo').textContent = 'No invoice'; $('pBody').innerHTML = '<p class="empty">Pick an invoice above.</p>';
+      for (var n = 1; n <= 4; n++) setStep(n, 'todo', '', []);
+      return;
+    }
+    setStatus('');
+    var fp, rule;
+    try { fp = await L.fingerprint(inv); rule = L.evaluateRule(inv); }
+    catch (e) { setStatus('Cannot build the fingerprint: ' + e.message, true); return; }
+    S.inv = inv; S.fp = fp; S.rule = rule;
+    render(inv, fp, rule);
+    resetFlow();
+  }
+
+  function render(inv, fp, rule) {
+    $('pNo').textContent = inv.invoiceNumber;
+    $('pBody').innerHTML = '<dl><dt>Seller</dt><dd>' + esc(inv.sellerId) + '</dd><dt>Amount</dt><dd class="amount">' + esc(inv.amount) + ' ' + esc(inv.currency) +
+      '</dd><dt>Delivered</dt><dd>' + esc(inv.actualDeliveryDate || 'not stated') + '</dd><dt>Due</dt><dd>' + esc(inv.dueDate || 'not stated') + '</dd></dl>';
+
+    var rows = [['Seller', inv.sellerId, L.normalizeId(inv.sellerId)], ['Number', inv.invoiceNumber, L.normalizeId(inv.invoiceNumber)],
+      ['Amount', inv.amount, L.normalizeAmount(inv.amount)], ['Currency', inv.currency, String(inv.currency).toUpperCase()]];
+    $('norm').tBodies[0].innerHTML = rows.map(function (r) {
+      return '<tr class="' + (r[1] !== r[2] ? 'changed' : '') + '"><td>' + r[0] + '</td><td class="raw">' + esc(r[1]) + '</td><td class="cl">' + esc(r[2]) + '</td></tr>';
+    }).join('');
+    $('hash').textContent = fp.match(/.{1,16}/g).join('\n');
+    $('cli').textContent = 'stellar contract invoke --id ' + CONTRACT + ' \\\n  --source <your-testnet-identity> --network testnet -- \\\n  query --fp ' + fp;
+
+    var res, state;
+    if (rule.result === 'OK') { state = 'done'; res = 'Within 60 days. ' + rule.reason + '.'; stamp('stampRule', 'Within 60 days', 'blue'); }
+    else if (rule.result === 'VIOLATION') { state = 'bad'; res = 'Over 60 days. ' + rule.reason + '.'; stamp('stampRule', 'Over 60 days', 'red'); }
+    else { state = 'skip'; res = 'Cannot be judged. ' + rule.reason + '.'; stamp('stampRule', 'Cannot judge', 'grey'); }
+    setStep(1, state, res, []);
+    $('ruleText').innerHTML = 'Rule <code>JP_TORITEKI_2026</code>: the due date must fall within 60 days of delivery. ' + esc(rule.reason) + '.';
+    drawBar(inv);
+  }
+
+  function drawBar(inv) {
+    var w = $('barWrap');
+    if (!inv.actualDeliveryDate || !inv.dueDate) { w.innerHTML = ''; return; }
+    var d = Math.round((Date.parse(inv.dueDate) - Date.parse(inv.actualDeliveryDate)) / 86400000);
+    if (isNaN(d) || d < 0) { w.innerHTML = ''; return; }
+    var max = Math.max(d, 60) * 1.15, pct = function (x) { return (x / max * 100).toFixed(1); };
+    w.innerHTML = '<div class="bar" role="img" aria-label="' + d + ' days from delivery to due date; limit 60 days"><div class="fill ' + (d > 60 ? 'over' : '') + '" style="width:' + pct(d) +
+      '%"></div><div class="mark" style="left:' + pct(60) + '%"></div></div><div class="barlabels"><span style="left:0;transform:none">delivery</span><span style="left:' + pct(60) + '%">day 60</span></div>' +
+      '<div class="small">' + d + ' days from delivery to due date</div>';
+  }
+
+  /* ---- samples and wiring ---- */
+  function sampleXml(name) {
+    if (name === 'fresh') return window.SAMPLES.normal.replace('INV-2026-001', 'INV-2026-N' + String(Math.floor(Math.random() * 9000) + 1000));
+    return window.SAMPLES[name];
+  }
+  function loadSample(name) {
+    $('xml').value = sampleXml(name).trim();
+    document.querySelectorAll('.chip').forEach(function (c) { c.setAttribute('aria-pressed', c.dataset.sample === name ? 'true' : 'false'); });
+    paintEditor(); analyze();
+  }
+  document.querySelectorAll('.chip').forEach(function (c) { c.addEventListener('click', function () { loadSample(c.dataset.sample); }); });
+  $('xml').addEventListener('input', function () {
+    document.querySelectorAll('.chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+    paintEditor(); schedule();
+  });
+  $('xml').addEventListener('scroll', paintEditor);
+  $('again').addEventListener('click', function () { S.sandbox = {}; var cur = document.querySelector('.chip[aria-pressed="true"]'); loadSample(cur ? cur.dataset.sample : 'normal'); window.scrollTo({ top: 0 }); });
+  loadSample('normal');
+})();
+</script>
+</body>
+</html>

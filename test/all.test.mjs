@@ -38,3 +38,10 @@ test('registry blocks duplicate financing', () => {
   r.register(fp, 'A', STATUS.CANCELLED);
   assert.equal(r.query(fp), STATUS.CANCELLED);
 });
+
+test('optional shared salt: same group matches, outsiders and other salts differ', () => {
+  const a = fingerprint(load('normal'), { salt: 'group-secret' });
+  assert.equal(a, fingerprint(load('duplicate'), { salt: 'group-secret' }));
+  assert.notEqual(a, fingerprint(load('normal')));
+  assert.notEqual(a, fingerprint(load('normal'), { salt: 'other-secret' }));
+});

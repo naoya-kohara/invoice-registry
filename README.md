@@ -9,6 +9,29 @@ Lookups are paid per query with **x402 (USDC on Stellar)**, so DeFi protocols an
 
 No yield, no custody, no token. One small, verifiable primitive.
 
+**Try it in the browser:** open [`docs/index.html`](docs/index.html) (double-click, no server needed). Paste or pick a JP PINT invoice and see the parsed fields, the fingerprint and the 60-day rule result, and look the fingerprint up on the deployed testnet contract (read-only). Registering in that page is a local sandbox; registering on-chain is done with the CLI demo below. The page also has a visual overview of the flow and the evidence links.
+
+## Quick start for judges (no accounts, keys or Stellar CLI needed)
+
+```bash
+git clone https://github.com/naoya-kohara/invoice-registry.git
+cd invoice-registry
+npm install
+npm test               # 5 unit tests
+npm run demo:nopay     # the demo: register, lookup, duplicate blocked, 60-day violation blocked
+```
+
+`demo:nopay` uses a local in-memory copy of the contract logic, so it runs offline. The same behaviour on the deployed contract, including a paid x402 lookup, is recorded with transaction links in the next section.
+
+To check the deployed contract yourself (needs the Stellar CLI and any funded testnet identity):
+
+```bash
+stellar contract invoke --id CCAPB5BLV4ZX4VFFFXGFDDAM2Y35TCCRGQGTJTMYYEPPIGQPWOFBVRL7 \
+  --source <your-testnet-identity> --network testnet -- \
+  query --fp 25c36ef341f742c80497cfe08999755b55d7d373833eefd8f3c6a031a7495455
+# expected: 2  (financed)
+```
+
 ## What is verified on Stellar testnet
 
 | Item | Evidence |
@@ -19,6 +42,15 @@ No yield, no custody, no token. One small, verifiable primitive.
 | Register tx from `npm run demo:onchain` | https://stellar.expert/explorer/testnet/tx/e8b9ed2d43314ab94264d65e57142ab7efb4bee63ac8b24c502679d328661cd5 |
 | Duplicate financing by a second lender | rejected by the contract with `Error(Contract, #1)` (DuplicateFinancing) |
 | Paid lookup via x402 (testnet USDC) | https://stellar.expert/explorer/testnet/tx/5165bcefc354f629c619ee512c13d2cc8a9729aca0e7860080f065c3a4610ba7 |
+
+### Latest end-to-end run (`npm run demo:full`)
+
+| Step | Result |
+|---|---|
+| 1. Register a normal invoice as financed (rule `JP_TORITEKI_2026`: OK, 45 days from delivery) | https://stellar.expert/explorer/testnet/tx/9a74e57f77e1fc1943347da039912abe8dde6b944f06463fdf919bf72da728cb |
+| 2. Second lender looks it up, paying 0.001 USDC via x402 (HTTP 200, status `2` = financed) | https://stellar.expert/explorer/testnet/tx/06c438e5cc97a172fc4a9fb56d9053acfe2e330d3f791a17dc494db902519276 |
+| 3. Same invoice written with full-width characters and commas: same fingerprint, rejected | `DUPLICATE_FINANCING` (`Error(Contract, #1)`) |
+| 4. Invoice due 90 days after delivery: blocked by the rule, never registered | `VIOLATION` |
 
 Everything here ran on testnet with test tokens only. Testnet is reset periodically, so these links may expire.
 
@@ -82,10 +114,15 @@ Sample invoices in `samples/` are synthetic: a normal one, a 90-day one, and a d
 
 ## Known limitations (please read)
 
-- **Public hashes can be guessed offline.** Seller registration numbers are public, and invoice numbers and amounts have low entropy, so someone can brute-force a fingerprint against the chain. Paying per query only raises the cost of using the API, not of guessing from public chain data. A privacy-preserving version (e.g., zero-knowledge membership proofs) is future work.
-- **Invoice authenticity is not verified.** The registry stores fingerprints; it does not check that an invoice is genuine. That would rely on Peppol-level signatures and the lender's own diligence.
-- **Cold start.** A duplicate check only helps once lenders register invoices through it.
-- **The rule is a configuration of a date check, not legal advice.** `JP_TORITEKI_2026` implements a 60-day-from-delivery heuristic. Check the current law before relying on it.
+Each item says what is limited, what is already in this repo, and what is left.
+
+- **Public hashes can be guessed offline.** Seller registration numbers are public, and invoice numbers and amounts have low entropy, so someone can brute-force a fingerprint against the chain. Paying per query only raises the cost of using the API, not of guessing from public chain data.
+  - *In this repo:* an optional private-group mode. Lenders who share a secret salt use `fingerprint(invoice, { salt })` (HMAC-SHA256), which outsiders cannot brute-force. It is covered by a test. Members of one group only see each other's invoices, so the open mode stays the default for cross-lender checks.
+  - *Left:* zero-knowledge membership proofs, so the open registry can answer "is it registered?" without exposing guessable hashes.
+- **Invoice authenticity is not verified.** The registry stores fingerprints; it does not check that an invoice is genuine.
+  - *Left:* verify the Peppol / issuer signature before accepting a registration, and keep the lender's own diligence.
+- **Cold start.** A duplicate check only helps once lenders register invoices through it. The x402 API and the plain contract call are meant to make that a one-line step for a lender or an agent.
+- **The rule is a configuration of a date check, not legal advice.** `JP_TORITEKI_2026` implements a 60-day-from-delivery heuristic, and a missing delivery date is `UNDETERMINED`, never a pass. Rules are plug-ins, so a lawyer-reviewed ruleset can replace it without touching the contract.
 - **Testnet only.** No audit, no mainnet deployment.
 
 ## Prior art
@@ -112,10 +149,13 @@ samples/         synthetic invoices
 
 ## Next
 
+- Zero-knowledge membership proofs, so the open registry does not expose guessable hashes
+- Signature checks (Peppol / issuer) before a registration is accepted
 - Zero-knowledge proof that a payment term complies with a ruleset, without revealing invoice details
-- More rulesets and invoice formats
+- Lawyer-reviewed rulesets, more countries and invoice formats
+- A small SDK so a lender can add the lookup in one line
 - Mainnet deployment after an audit
 
 ## License
 
-To be decided by the repository owner.
+MIT. See `LICENSE`.
